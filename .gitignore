@@ -1,0 +1,5 @@
+.build/
+dist/
+.DS_Store
+.local/
+Q-Dir_Installer_UC.exe

@@ -1,0 +1,11 @@
+QuadPane — icona macOS
+Data: 08/12/2026
+Metodo: strumento integrato image_gen; modifica dell'immagine fornita dall'utente.
+Riferimento conservato: Reference.png
+Output generato conservato: QuadPane-generated.png
+Master normalizzato per il bundle: ../QuadPane.png (1024 x 1024, RGBA)
+Icona applicativa: ../QuadPane.icns (11 rappresentazioni PNG, 16–1024 px)
+Confezionamento: sips per le dimensioni, iconutil quando disponibile oppure contenitore ICNS tramite scripts/package-icon.swift. Tutte le rappresentazioni sono state decodificate con ImageIO.
+
+Prompt finale usato, senza modifiche:
+Use case: precise-object-edit. Asset type: production macOS application icon for QuadPane, a four-pane file manager. Input image 1 is the edit target and visual identity reference. Adapt this exact supplied icon into a polished macOS app icon. Preserve its dark navy rounded-square silhouette, blue/cyan glass panels and central brushed-silver X separating four file-browser sectors; preserve the recognizable top/left/right/bottom four-pane composition. Simplify the tiny internal window dots, folder pictograms and list strokes so the design remains readable at 32 and 64 pixels: fewer, thicker and cleaner shapes, restrained highlights, strong central X, crisp edges. Keep the four sectors distinct, balanced and symmetrical. Remove the white backdrop completely; outside the rounded-square icon must be genuinely transparent, including the corners. Reduce the large external drop shadow to a very subtle tight shadow suitable for a Dock icon. Center the icon with an even transparent inset of about 7 percent on a square 1024 by 1024 canvas. Maintain the reference's elegant blue/cyan metallic-glass character, improve clarity without adding elements. No text, no letters, no watermark, no background scene, no mockup, no extra border.
