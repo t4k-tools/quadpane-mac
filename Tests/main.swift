@@ -297,4 +297,18 @@ assert(FileOperations.volumeSupportsExclusiveRenaming(at: root))
 print("PASS: il volume della cartella temporanea supporta la rinomina esclusiva")
 assert(!FileOperations.volumeSupportsExclusiveRenaming(at: root.appendingPathComponent("non-esiste")))
 print("PASS: chiave non leggibile: supporto considerato assente")
+
+// Ripristino di una rinomina nella stessa cartella: stesso controllo preventivo
+let ripristinoNuovo = volumeOrigine.appendingPathComponent("dopo-la-rinomina.txt")
+let ripristinoVecchio = volumeOrigine.appendingPathComponent("prima-della-rinomina.txt")
+try Data("ripristino".utf8).write(to: ripristinoNuovo)
+let ripristino = try UndoStep(source: ripristinoNuovo, destination: ripristinoVecchio)
+expectVolumeRefusal("volume senza supporto: ripristino rifiutato", expected: "Nessun elemento è stato ripristinato.") {
+    _ = try ripristino.perform(control: TransferControl(), volumeCheck: senzaSupporto)
+}
+assert(fm.fileExists(atPath: ripristinoNuovo.path) && !fm.fileExists(atPath: ripristinoVecchio.path))
+print("PASS: volume senza supporto: elemento lasciato dov'era")
+_ = try ripristino.perform(control: TransferControl(), volumeCheck: conSupporto)
+assert(fm.fileExists(atPath: ripristinoVecchio.path) && !fm.fileExists(atPath: ripristinoNuovo.path))
+print("PASS: volume con supporto: ripristino come prima")
 print("TUTTI I TEST SUPERATI")

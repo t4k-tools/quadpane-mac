@@ -26,7 +26,7 @@ enum FileOperations {
 
     /// Rifiuta subito l'operazione se il volume della cartella non permette la rinomina esclusiva,
     /// invece di scoprirlo alla fine di una copia. `verb` e `outcome` completano il messaggio.
-    private static func requireExclusiveRenaming(in directory: URL, verb: String, outcome: String, check: (URL) -> Bool) throws {
+    static func requireExclusiveRenaming(in directory: URL, verb: String, outcome: String, check: (URL) -> Bool) throws {
         var info = stat()
         // stat segue i collegamenti simbolici: una cartella inesistente dà l'errore vero, non quello del volume
         guard stat(directory.path, &info) == 0 else { throw posixError(errno, path: directory.path) }
