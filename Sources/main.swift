@@ -1,6 +1,9 @@
 import AppKit
 import UniformTypeIdentifiers
 
+/// "1 elemento" oppure "3 elementi": singolare e plurale nei messaggi.
+func elementi(_ count: Int) -> String { count == 1 ? "1 elemento" : "\(count) elementi" }
+
 final class FileTable: NSTableView {
     weak var pane: Pane?
     override func keyDown(with event: NSEvent) {
@@ -205,6 +208,8 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
     }
 
     @objc func activate() { owner?.active = index; owner?.updateActive() }
+    /// Porta il focus sulla lista del pannello: miniature o tabella, secondo la vista della scheda.
+    func focusList() { view.window?.makeFirstResponder(thumbnails ? collection : table) }
     func captureTabState() {
         guard displayedTabID == currentTab.id else { return }
         currentTab.filter = search.stringValue; currentTab.selectedPaths = selected.map(\.path)
@@ -363,10 +368,19 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
         if let options = currentTab.searchOptions { startSearch(options) }
         else { loadDirectory(directory, mode: .refresh) }
     }
+    /// Aggiorna il campo percorso senza cancellare ciò che l'utente sta digitando:
+    /// gli aggiornamenti automatici non lo toccano mai, e un aggiornamento sul posto
+    /// (stessa cartella) lo salta mentre il campo è in modifica. Le navigazioni
+    /// esplicite lo aggiornano sempre, così dopo Invio compare il percorso normalizzato.
+    private func showPath(_ text: String, mode: LoadMode, automatic: Bool) {
+        if automatic { return }
+        if mode == .refresh && path.currentEditor() != nil { return }
+        path.stringValue = text
+    }
     private func loadDirectory(_ target: URL, mode: LoadMode, automatic: Bool = false) {
         if mode != .refresh && mode != .restore { searchControl?.cancel(); searchControl = nil; currentTab.searchOptions = nil; searchNote = "" }
         let id = UUID(); loadID = id; loading = true
-        path.stringValue = directory.path
+        showPath(directory.path, mode: mode, automatic: automatic)
         if !automatic { status.stringValue = "Caricamento di \(target.path)…" }
         let hidden = owner?.showHidden == true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -396,10 +410,10 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
                     self.view.layoutSubtreeIfNeeded()
                     self.browserScroll.contentView.scroll(to: NSPoint(x: 0, y: scrollY)); self.browserScroll.reflectScrolledClipView(self.browserScroll.contentView)
                     self.stopSearchButton.isHidden = true; self.rebuildTabs(); self.startWatching()
-                    self.path.stringValue = target.path; self.updateStatus()
+                    self.showPath(target.path, mode: mode, automatic: automatic); self.updateStatus()
                     self.owner?.updateActive(); self.owner?.savePaths()
                 case .failure(let error):
-                    self.path.stringValue = self.directory.path
+                    self.showPath(self.directory.path, mode: mode, automatic: automatic)
                     self.status.stringValue = "Impossibile leggere \(target.path)"
                     self.watcher?.stop(); self.watcher = nil
                     if !automatic { self.owner?.show(error) }
@@ -418,7 +432,12 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
         collection.selectionIndexPaths = Set(indices.map { IndexPath(item: $0, section: 0) })
         updateStatus()
     }
-    func updateStatus() { if !loading { status.stringValue = "\(visible.count) \(currentTab.searchOptions == nil ? "elementi" : "risultati") · \(selected.count) selezionati\(searchNote)" } }
+    func updateStatus() {
+        guard !loading else { return }
+        let total = visible.count, chosen = selected.count
+        let noun = currentTab.searchOptions == nil ? (total == 1 ? "elemento" : "elementi") : (total == 1 ? "risultato" : "risultati")
+        status.stringValue = "\(total) \(noun) · \(chosen) \(chosen == 1 ? "selezionato" : "selezionati")\(searchNote)"
+    }
     func controlTextDidBeginEditing(_ obj: Notification) { activate() }
     func controlTextDidChange(_ obj: Notification) {
         activate()
@@ -575,7 +594,7 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
     }
     @objc func trash() {
         activate(); let urls = selected; guard owner?.busy == false, !urls.isEmpty else { return }
-        let alert = NSAlert(); alert.messageText = "Spostare \(urls.count) elementi nel Cestino?"
+        let alert = NSAlert(); alert.messageText = "Spostare \(elementi(urls.count)) nel Cestino?"
         alert.informativeText = "Potrai recuperarli dal Cestino del Mac."
         alert.addButton(withTitle: "Sposta nel Cestino"); alert.addButton(withTitle: "Annulla")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -671,6 +690,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.backgroundColor = ThemeColors.chrome; window.titlebarAppearsTransparent = true
         window.title = "QuadPane — cartelle e immagini, una finestra"; window.contentMinSize = NSSize(width: 940, height: 650)
         window.setFrameAutosaveName("QuadPaneWindow")
+        // Vero solo se esiste una posizione salvata: in quel caso non va centrata
+        let hasSavedFrame = window.setFrameUsingName("QuadPaneWindow")
         let root = ChromeView()
         let toolbar = NSStackView(); toolbar.spacing = 8; toolbar.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
         let brand = NSTextField(labelWithString: "QUADPANE"); brand.font = .systemFont(ofSize: 14, weight: .bold)
@@ -679,6 +700,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let control = button(title, self, action); mutationControls.append(control); toolbar.addArrangedSubview(control)
         }
         destination.addItems(withTitles: ["Pannello 1", "Pannello 2", "Pannello 3", "Pannello 4"]); destination.selectItem(at: 1)
+        // Serve per poter disabilitare la voce del pannello attivo: con l'abilitazione automatica verrebbe riabilitata
+        destination.autoenablesItems = false
         toolbar.addArrangedSubview(destination)
         let hidden = NSButton(checkboxWithTitle: "File nascosti", target: self, action: #selector(toggleHidden))
         toolbar.addArrangedSubview(hidden)
@@ -729,7 +752,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             footer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             footer.heightAnchor.constraint(equalToConstant: 34)
         ])
-        window.center(); window.makeKeyAndOrderFront(nil)
+        if !hasSavedFrame { window.center() }
+        window.makeKeyAndOrderFront(nil)
         root.layoutSubtreeIfNeeded()
         updateActive(); NSApp.activate(ignoringOtherApps: true)
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -757,8 +781,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func changeLayout() {
         workspaceGrid.mode = [1, 2, 4][max(0, layoutSelector.selectedSegment)]; workspaceGrid.focused = false
         UserDefaults.standard.set(workspaceGrid.mode, forKey: "workspaceLayout")
+        updateActive()
     }
-    @objc func toggleFocus() { workspaceGrid.focused.toggle() }
+    @objc func toggleFocus() { workspaceGrid.focused.toggle(); updateActive() }
+    /// Rende attivo il pannello scelto dal menu Pannelli (Cmd-1 … Cmd-4).
+    @objc func selectPane(_ sender: NSMenuItem) { activatePane(sender.tag) }
+    func activatePane(_ index: Int) {
+        guard panes.indices.contains(index) else { return }
+        active = index; updateActive()
+        // Con layout a 1 o 2 pannelli, o con un pannello ingrandito, la vista da mostrare cambia:
+        // il layout va applicato prima del focus, altrimenti la lista è ancora nascosta e rifiuta il focus.
+        workspaceGrid.layoutSubtreeIfNeeded()
+        panes[index].focusList()
+    }
     @objc func searchActive() { panes[active].advancedSearch() }
     @objc func openCurrentImages() { openFolderImages(panes[active].directory) }
     @objc func newActiveTab() { panes[active].newTab() }
@@ -801,21 +836,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for (title, action, key) in [("Apri cartella…", #selector(chooseActive), "o"), ("Nuova cartella…", #selector(newFolder), "n"), ("Nuova scheda", #selector(newActiveTab), "t"), ("Chiudi scheda", #selector(closeActiveTab), "w"), ("Anteprima rapida (Spazio)", #selector(previewActive), ""), ("Immagini della cartella in Pixea", #selector(openCurrentImages), ""), ("Cerca nelle sottocartelle…", #selector(searchActive), "f"), ("Aggiorna pannelli", #selector(reloadAll), "r")] {
             let item = file.submenu!.addItem(withTitle: title, action: action, keyEquivalent: key); item.target = self
         }
+        let panesMenu = NSMenuItem(); panesMenu.submenu = NSMenu(title: "Pannelli"); menu.addItem(panesMenu)
+        for number in 1...4 {
+            let item = panesMenu.submenu!.addItem(withTitle: "Pannello \(number)", action: #selector(selectPane(_:)), keyEquivalent: "\(number)")
+            item.target = self; item.tag = number - 1
+        }
         let help = NSMenuItem(); help.submenu = NSMenu(title: "Aiuto"); menu.addItem(help)
         let guide = help.submenu!.addItem(withTitle: "Guida di QuadPane", action: #selector(showHelp), keyEquivalent: "?"); guide.target = self
         NSApp.helpMenu = help.submenu
         NSApp.mainMenu = menu
     }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "QuadPane", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.1", .credits: NSAttributedString(string: "Gestore file nativo per macOS ispirato alla vista a quattro pannelli. Progetto indipendente da Q-Dir e SoftwareOK.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "QuadPane", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.2", .credits: NSAttributedString(string: "Gestore file nativo per macOS ispirato alla vista a quattro pannelli. Progetto indipendente da Q-Dir e SoftwareOK.")])
     }
     func savePaths() {
         panes.forEach { $0.captureTabState() }
         UserDefaults.standard.set(panes.map { $0.directory.path }, forKey: "panePaths")
         if let data = try? JSONEncoder().encode(panes.map { PaneSession(tabs: $0.tabs, selectedIndex: $0.tabIndex) }) { UserDefaults.standard.set(data, forKey: "paneSessions.v1") }
     }
+    /// Aggiorna le voci del selettore di destinazione: nome della cartella, suffisso per i pannelli
+    /// non visibili nel layout corrente, voce del pannello attivo disabilitata. Se la destinazione
+    /// selezionata coincide con il pannello attivo, passa al primo pannello diverso, preferendo uno visibile.
+    func updateDestinationMenu() {
+        guard panes.count == destination.numberOfItems else { return }
+        let visibleNow = workspaceGrid.visibleIndices
+        for (i, pane) in panes.enumerated() {
+            var name = pane.directory.lastPathComponent.isEmpty ? "/" : pane.directory.lastPathComponent
+            if name.count > 18 { name = String(name.prefix(17)) + "…" }
+            destination.item(at: i)?.title = "Pannello \(i + 1) · \(name)" + (visibleNow.contains(i) ? "" : " (nascosto)")
+            destination.item(at: i)?.isEnabled = i != active
+        }
+        if destination.indexOfSelectedItem == active || destination.indexOfSelectedItem < 0 {
+            let others = panes.indices.filter { $0 != active }
+            if let next = others.first(where: { visibleNow.contains($0) }) ?? others.first { destination.selectItem(at: next) }
+        }
+        // Riseleziona la voce corrente per far aggiornare il titolo mostrato nel pulsante
+        if destination.indexOfSelectedItem >= 0 { destination.selectItem(at: destination.indexOfSelectedItem) }
+    }
     func updateActive() {
         workspaceGrid.activeIndex = active
+        updateDestinationMenu()
         for pane in panes {
             pane.heading.stringValue = "\(pane.index == active ? "● " : "")PANNELLO \(pane.index + 1) · \(pane.directory.lastPathComponent)"
             pane.heading.textColor = pane.index == active ? ThemeColors.activeHeading : ThemeColors.secondaryText
@@ -879,7 +939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func confirmDrop(_ urls: [URL], to target: URL) {
         guard !busy else { operationStatus.stringValue = "Attendi o annulla l'operazione in corso."; return }
-        let alert = NSAlert(); alert.messageText = "Trasferire \(urls.count) elementi?"
+        let alert = NSAlert(); alert.messageText = "Trasferire \(elementi(urls.count))?"
         alert.informativeText = "Destinazione: \(target.path)\n\nScegli Copia per conservare gli originali o Sposta per trasferirli. I file esistenti non vengono sostituiti."
         alert.addButton(withTitle: "Copia"); alert.addButton(withTitle: "Sposta"); alert.addButton(withTitle: "Annulla")
         let answer = alert.runModal()
@@ -891,7 +951,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let text = window.firstResponder as? NSTextView { text.undoManager?.undo(); return }
         guard !busy, let batch = undoJournal.last else { return }
         let alert = NSAlert(); alert.messageText = "Annullare \(batch.label.lowercased())?"
-        alert.informativeText = "\(batch.steps.count) elementi. Rinomine, spostamenti e Cestino vengono ripristinati senza sostituire file esistenti. Copie e cartelle create vengono spostate nel Cestino, comprese eventuali modifiche successive."
+        alert.informativeText = "\(elementi(batch.steps.count)). Rinomine, spostamenti e Cestino vengono ripristinati senza sostituire file esistenti. Copie e cartelle create vengono spostate nel Cestino, comprese eventuali modifiche successive."
         alert.addButton(withTitle: "Annulla operazione sui file"); alert.addButton(withTitle: "Mantieni")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let reverse = Array(batch.steps.reversed())
@@ -906,6 +966,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(newFolder) { return !busy }
+        if menuItem.action == #selector(selectPane(_:)) { menuItem.state = menuItem.tag == active ? .on : .off; return true }
         if menuItem.action == #selector(undoFileOperation) {
             if let text = window?.firstResponder as? NSTextView { menuItem.title = "Annulla modifica testo"; return text.undoManager?.canUndo == true }
             menuItem.title = undoJournal.last.map { "Annulla \($0.label.lowercased())" } ?? "Annulla operazione sui file"
@@ -947,8 +1008,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !busy else { return }
         let urls = panes[active].selected
         guard !urls.isEmpty else { operationStatus.stringValue = "Seleziona uno o più elementi nel pannello attivo."; return }
-        let target = panes[destination.indexOfSelectedItem].directory
-        let alert = NSAlert(); alert.messageText = "\(move ? "Spostare" : "Copiare") \(urls.count) elementi?"
+        let destinationIndex = destination.indexOfSelectedItem
+        guard panes.indices.contains(destinationIndex), destinationIndex != active else {
+            operationStatus.stringValue = "La destinazione coincide con il pannello attivo: scegli un altro pannello."; return
+        }
+        let target = panes[destinationIndex].directory
+        let alert = NSAlert(); alert.messageText = "\(move ? "Spostare" : "Copiare") \(elementi(urls.count))?"
         alert.informativeText = "Da: \(panes[active].directory.path)\nA: \(target.path)\nI file esistenti non vengono sostituiti."
         alert.addButton(withTitle: move ? "Sposta" : "Copia"); alert.addButton(withTitle: "Annulla")
         guard alert.runModal() == .alertFirstButtonReturn else { return }

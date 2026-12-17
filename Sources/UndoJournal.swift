@@ -31,14 +31,15 @@ struct UndoStep {
         }
     }
 
-    func perform(control: TransferControl) throws -> FileOperations.Outcome {
+    /// `volumeCheck` è sostituibile nei test per simulare un volume senza rinomina esclusiva.
+    func perform(control: TransferControl, volumeCheck: (URL) -> Bool = FileOperations.volumeSupportsExclusiveRenaming(at:)) throws -> FileOperations.Outcome {
         try control.checkCancellation(); try validateIdentity()
         if let destination {
             if source.deletingLastPathComponent().resolvingSymlinksInPath() == destination.deletingLastPathComponent().resolvingSymlinksInPath() {
-                try FileOperations.renameExclusively(source, to: destination)
+                try FileOperations.publish(source, to: destination, volumeCheck: volumeCheck)
                 return FileOperations.Outcome()
             }
-            return try FileOperations.transfer(source, to: destination.deletingLastPathComponent(), move: true, control: control, destinationName: destination.lastPathComponent, recordUndo: false)
+            return try FileOperations.transfer(source, to: destination.deletingLastPathComponent(), move: true, control: control, destinationName: destination.lastPathComponent, recordUndo: false, volumeCheck: volumeCheck)
         }
         try FileManager.default.trashItem(at: source, resultingItemURL: nil)
         return FileOperations.Outcome()
