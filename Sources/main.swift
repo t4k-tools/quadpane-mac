@@ -363,10 +363,19 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
         if let options = currentTab.searchOptions { startSearch(options) }
         else { loadDirectory(directory, mode: .refresh) }
     }
+    /// Aggiorna il campo percorso senza cancellare ciò che l'utente sta digitando:
+    /// gli aggiornamenti automatici non lo toccano mai, e un aggiornamento sul posto
+    /// (stessa cartella) lo salta mentre il campo è in modifica. Le navigazioni
+    /// esplicite lo aggiornano sempre, così dopo Invio compare il percorso normalizzato.
+    private func showPath(_ text: String, mode: LoadMode, automatic: Bool) {
+        if automatic { return }
+        if mode == .refresh && path.currentEditor() != nil { return }
+        path.stringValue = text
+    }
     private func loadDirectory(_ target: URL, mode: LoadMode, automatic: Bool = false) {
         if mode != .refresh && mode != .restore { searchControl?.cancel(); searchControl = nil; currentTab.searchOptions = nil; searchNote = "" }
         let id = UUID(); loadID = id; loading = true
-        path.stringValue = directory.path
+        showPath(directory.path, mode: mode, automatic: automatic)
         if !automatic { status.stringValue = "Caricamento di \(target.path)…" }
         let hidden = owner?.showHidden == true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -396,10 +405,10 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
                     self.view.layoutSubtreeIfNeeded()
                     self.browserScroll.contentView.scroll(to: NSPoint(x: 0, y: scrollY)); self.browserScroll.reflectScrolledClipView(self.browserScroll.contentView)
                     self.stopSearchButton.isHidden = true; self.rebuildTabs(); self.startWatching()
-                    self.path.stringValue = target.path; self.updateStatus()
+                    self.showPath(target.path, mode: mode, automatic: automatic); self.updateStatus()
                     self.owner?.updateActive(); self.owner?.savePaths()
                 case .failure(let error):
-                    self.path.stringValue = self.directory.path
+                    self.showPath(self.directory.path, mode: mode, automatic: automatic)
                     self.status.stringValue = "Impossibile leggere \(target.path)"
                     self.watcher?.stop(); self.watcher = nil
                     if !automatic { self.owner?.show(error) }
