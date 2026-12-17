@@ -363,10 +363,19 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
         if let options = currentTab.searchOptions { startSearch(options) }
         else { loadDirectory(directory, mode: .refresh) }
     }
+    /// Aggiorna il campo percorso senza cancellare ciò che l'utente sta digitando:
+    /// gli aggiornamenti automatici non lo toccano mai, e un aggiornamento sul posto
+    /// (stessa cartella) lo salta mentre il campo è in modifica. Le navigazioni
+    /// esplicite lo aggiornano sempre, così dopo Invio compare il percorso normalizzato.
+    private func showPath(_ text: String, mode: LoadMode, automatic: Bool) {
+        if automatic { return }
+        if mode == .refresh && path.currentEditor() != nil { return }
+        path.stringValue = text
+    }
     private func loadDirectory(_ target: URL, mode: LoadMode, automatic: Bool = false) {
         if mode != .refresh && mode != .restore { searchControl?.cancel(); searchControl = nil; currentTab.searchOptions = nil; searchNote = "" }
         let id = UUID(); loadID = id; loading = true
-        path.stringValue = directory.path
+        showPath(directory.path, mode: mode, automatic: automatic)
         if !automatic { status.stringValue = "Caricamento di \(target.path)…" }
         let hidden = owner?.showHidden == true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -396,10 +405,10 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
                     self.view.layoutSubtreeIfNeeded()
                     self.browserScroll.contentView.scroll(to: NSPoint(x: 0, y: scrollY)); self.browserScroll.reflectScrolledClipView(self.browserScroll.contentView)
                     self.stopSearchButton.isHidden = true; self.rebuildTabs(); self.startWatching()
-                    self.path.stringValue = target.path; self.updateStatus()
+                    self.showPath(target.path, mode: mode, automatic: automatic); self.updateStatus()
                     self.owner?.updateActive(); self.owner?.savePaths()
                 case .failure(let error):
-                    self.path.stringValue = self.directory.path
+                    self.showPath(self.directory.path, mode: mode, automatic: automatic)
                     self.status.stringValue = "Impossibile leggere \(target.path)"
                     self.watcher?.stop(); self.watcher = nil
                     if !automatic { self.owner?.show(error) }
@@ -671,6 +680,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.backgroundColor = ThemeColors.chrome; window.titlebarAppearsTransparent = true
         window.title = "QuadPane — cartelle e immagini, una finestra"; window.contentMinSize = NSSize(width: 940, height: 650)
         window.setFrameAutosaveName("QuadPaneWindow")
+        // Vero solo se esiste una posizione salvata: in quel caso non va centrata
+        let hasSavedFrame = window.setFrameUsingName("QuadPaneWindow")
         let root = ChromeView()
         let toolbar = NSStackView(); toolbar.spacing = 8; toolbar.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
         let brand = NSTextField(labelWithString: "QUADPANE"); brand.font = .systemFont(ofSize: 14, weight: .bold)
@@ -729,7 +740,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             footer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             footer.heightAnchor.constraint(equalToConstant: 34)
         ])
-        window.center(); window.makeKeyAndOrderFront(nil)
+        if !hasSavedFrame { window.center() }
+        window.makeKeyAndOrderFront(nil)
         root.layoutSubtreeIfNeeded()
         updateActive(); NSApp.activate(ignoringOtherApps: true)
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
