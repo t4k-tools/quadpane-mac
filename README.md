@@ -103,9 +103,12 @@ I file vengono gestiti con i permessi dell'utente corrente. macOS può richieder
 
 ```sh
 zsh scripts/test.sh
+zsh scripts/test-fat32.sh
 ```
 
-La suite esegue **46 controlli di regressione** in cartelle temporanee dedicate. Copre copie e spostamenti, conflitti, pulizia delle copie fallite, interruzione durante la copia, collegamenti simbolici, rinomine, ricerca, persistenza delle schede, monitoraggio e protezioni del ripristino. Il Cestino dei test di ripristino è simulato in una sottocartella temporanea.
+La suite esegue **64 controlli di regressione** in cartelle temporanee dedicate. Copre copie e spostamenti, conflitti, pulizia delle copie fallite, interruzione durante la copia, collegamenti simbolici, rinomine, ricerca, persistenza delle schede, monitoraggio e protezioni del ripristino. Il Cestino dei test di ripristino è simulato in una sottocartella temporanea.
+
+`test-fat32.sh` crea un'immagine disco FAT32 di prova nella cartella `.build/`, la monta, esegue copia, spostamento, rinomina, conflitti e annullamento e la smonta: non usa nessuna chiavetta.
 
 Per una verifica iniziale della finestra, da una sessione grafica macOS:
 
@@ -123,7 +126,7 @@ Compilazione, firma ad hoc, struttura del pacchetto, risorse dell'icona e colleg
 - Filtro, ordinamento e costruzione delle celle lavorano sul thread grafico: elenchi eccezionalmente grandi possono rallentarli.
 - Mancano Ripeti, percentuale complessiva e stima del tempo residuo dei trasferimenti.
 - Trasferimenti fra volumi, errori di rete e arresti forzati non hanno un collaudo completo. Un arresto forzato può lasciare dati temporanei.
-- La pubblicazione esclusiva dei file richiede il supporto di `renamex_np` / `RENAME_EXCL` sul filesystem di destinazione.
+- La pubblicazione esclusiva dei file richiede il supporto di `renamex_np` / `RENAME_EXCL` sul filesystem di destinazione. Sui volumi che non lo offrono, come FAT32 o exFAT, QuadPane si comporta come il Finder: controlla che il nome sia libero e poi rinomina, senza mai sovrascrivere. Resta una finestra minima fra controllo e rinomina in cui un altro programma potrebbe creare lo stesso nome.
 - Non è disponibile una distribuzione universale firmata e notarizzata.
 
 ## Struttura del progetto

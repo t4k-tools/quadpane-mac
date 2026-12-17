@@ -1,6 +1,9 @@
 import AppKit
 import UniformTypeIdentifiers
 
+/// "1 elemento" oppure "3 elementi": singolare e plurale nei messaggi.
+func elementi(_ count: Int) -> String { count == 1 ? "1 elemento" : "\(count) elementi" }
+
 final class FileTable: NSTableView {
     weak var pane: Pane?
     override func keyDown(with event: NSEvent) {
@@ -429,7 +432,12 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
         collection.selectionIndexPaths = Set(indices.map { IndexPath(item: $0, section: 0) })
         updateStatus()
     }
-    func updateStatus() { if !loading { status.stringValue = "\(visible.count) \(currentTab.searchOptions == nil ? "elementi" : "risultati") · \(selected.count) selezionati\(searchNote)" } }
+    func updateStatus() {
+        guard !loading else { return }
+        let total = visible.count, chosen = selected.count
+        let noun = currentTab.searchOptions == nil ? (total == 1 ? "elemento" : "elementi") : (total == 1 ? "risultato" : "risultati")
+        status.stringValue = "\(total) \(noun) · \(chosen) \(chosen == 1 ? "selezionato" : "selezionati")\(searchNote)"
+    }
     func controlTextDidBeginEditing(_ obj: Notification) { activate() }
     func controlTextDidChange(_ obj: Notification) {
         activate()
@@ -586,7 +594,7 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
     }
     @objc func trash() {
         activate(); let urls = selected; guard owner?.busy == false, !urls.isEmpty else { return }
-        let alert = NSAlert(); alert.messageText = "Spostare \(urls.count) elementi nel Cestino?"
+        let alert = NSAlert(); alert.messageText = "Spostare \(elementi(urls.count)) nel Cestino?"
         alert.informativeText = "Potrai recuperarli dal Cestino del Mac."
         alert.addButton(withTitle: "Sposta nel Cestino"); alert.addButton(withTitle: "Annulla")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -931,7 +939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func confirmDrop(_ urls: [URL], to target: URL) {
         guard !busy else { operationStatus.stringValue = "Attendi o annulla l'operazione in corso."; return }
-        let alert = NSAlert(); alert.messageText = "Trasferire \(urls.count) elementi?"
+        let alert = NSAlert(); alert.messageText = "Trasferire \(elementi(urls.count))?"
         alert.informativeText = "Destinazione: \(target.path)\n\nScegli Copia per conservare gli originali o Sposta per trasferirli. I file esistenti non vengono sostituiti."
         alert.addButton(withTitle: "Copia"); alert.addButton(withTitle: "Sposta"); alert.addButton(withTitle: "Annulla")
         let answer = alert.runModal()
@@ -943,7 +951,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let text = window.firstResponder as? NSTextView { text.undoManager?.undo(); return }
         guard !busy, let batch = undoJournal.last else { return }
         let alert = NSAlert(); alert.messageText = "Annullare \(batch.label.lowercased())?"
-        alert.informativeText = "\(batch.steps.count) elementi. Rinomine, spostamenti e Cestino vengono ripristinati senza sostituire file esistenti. Copie e cartelle create vengono spostate nel Cestino, comprese eventuali modifiche successive."
+        alert.informativeText = "\(elementi(batch.steps.count)). Rinomine, spostamenti e Cestino vengono ripristinati senza sostituire file esistenti. Copie e cartelle create vengono spostate nel Cestino, comprese eventuali modifiche successive."
         alert.addButton(withTitle: "Annulla operazione sui file"); alert.addButton(withTitle: "Mantieni")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let reverse = Array(batch.steps.reversed())
@@ -1005,7 +1013,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             operationStatus.stringValue = "La destinazione coincide con il pannello attivo: scegli un altro pannello."; return
         }
         let target = panes[destinationIndex].directory
-        let alert = NSAlert(); alert.messageText = "\(move ? "Spostare" : "Copiare") \(urls.count) elementi?"
+        let alert = NSAlert(); alert.messageText = "\(move ? "Spostare" : "Copiare") \(elementi(urls.count))?"
         alert.informativeText = "Da: \(panes[active].directory.path)\nA: \(target.path)\nI file esistenti non vengono sostituiti."
         alert.addButton(withTitle: move ? "Sposta" : "Copia"); alert.addButton(withTitle: "Annulla")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
