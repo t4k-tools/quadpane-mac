@@ -205,6 +205,8 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
     }
 
     @objc func activate() { owner?.active = index; owner?.updateActive() }
+    /// Porta il focus sulla lista del pannello: miniature o tabella, secondo la vista della scheda.
+    func focusList() { view.window?.makeFirstResponder(thumbnails ? collection : table) }
     func captureTabState() {
         guard displayedTabID == currentTab.id else { return }
         currentTab.filter = search.stringValue; currentTab.selectedPaths = selected.map(\.path)
@@ -759,6 +761,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         UserDefaults.standard.set(workspaceGrid.mode, forKey: "workspaceLayout")
     }
     @objc func toggleFocus() { workspaceGrid.focused.toggle() }
+    /// Rende attivo il pannello scelto dal menu Pannelli (Cmd-1 … Cmd-4).
+    @objc func selectPane(_ sender: NSMenuItem) { activatePane(sender.tag) }
+    func activatePane(_ index: Int) {
+        guard panes.indices.contains(index) else { return }
+        active = index; updateActive()
+        // Con layout a 1 o 2 pannelli, o con un pannello ingrandito, la vista da mostrare cambia:
+        // il layout va applicato prima del focus, altrimenti la lista è ancora nascosta e rifiuta il focus.
+        workspaceGrid.layoutSubtreeIfNeeded()
+        panes[index].focusList()
+    }
     @objc func searchActive() { panes[active].advancedSearch() }
     @objc func openCurrentImages() { openFolderImages(panes[active].directory) }
     @objc func newActiveTab() { panes[active].newTab() }
@@ -800,6 +812,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let file = NSMenuItem(); file.submenu = NSMenu(title: "File"); menu.addItem(file)
         for (title, action, key) in [("Apri cartella…", #selector(chooseActive), "o"), ("Nuova cartella…", #selector(newFolder), "n"), ("Nuova scheda", #selector(newActiveTab), "t"), ("Chiudi scheda", #selector(closeActiveTab), "w"), ("Anteprima rapida (Spazio)", #selector(previewActive), ""), ("Immagini della cartella in Pixea", #selector(openCurrentImages), ""), ("Cerca nelle sottocartelle…", #selector(searchActive), "f"), ("Aggiorna pannelli", #selector(reloadAll), "r")] {
             let item = file.submenu!.addItem(withTitle: title, action: action, keyEquivalent: key); item.target = self
+        }
+        let panesMenu = NSMenuItem(); panesMenu.submenu = NSMenu(title: "Pannelli"); menu.addItem(panesMenu)
+        for number in 1...4 {
+            let item = panesMenu.submenu!.addItem(withTitle: "Pannello \(number)", action: #selector(selectPane(_:)), keyEquivalent: "\(number)")
+            item.target = self; item.tag = number - 1
         }
         let help = NSMenuItem(); help.submenu = NSMenu(title: "Aiuto"); menu.addItem(help)
         let guide = help.submenu!.addItem(withTitle: "Guida di QuadPane", action: #selector(showHelp), keyEquivalent: "?"); guide.target = self
@@ -906,6 +923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(newFolder) { return !busy }
+        if menuItem.action == #selector(selectPane(_:)) { menuItem.state = menuItem.tag == active ? .on : .off; return true }
         if menuItem.action == #selector(undoFileOperation) {
             if let text = window?.firstResponder as? NSTextView { menuItem.title = "Annulla modifica testo"; return text.undoManager?.canUndo == true }
             menuItem.title = undoJournal.last.map { "Annulla \($0.label.lowercased())" } ?? "Annulla operazione sui file"
