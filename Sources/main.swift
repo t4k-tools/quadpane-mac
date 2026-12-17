@@ -847,7 +847,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = menu
     }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "QuadPane", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.1", .credits: NSAttributedString(string: "Gestore file nativo per macOS ispirato alla vista a quattro pannelli. Progetto indipendente da Q-Dir e SoftwareOK.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "QuadPane", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.2", .credits: NSAttributedString(string: "Gestore file nativo per macOS ispirato alla vista a quattro pannelli. Progetto indipendente da Q-Dir e SoftwareOK.")])
     }
     func savePaths() {
         panes.forEach { $0.captureTabState() }

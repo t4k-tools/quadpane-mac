@@ -2,18 +2,28 @@
   <img src="Resources/QuadPane.png" alt="Icona QuadPane" width="128" height="128">
   <h1>QuadPane per macOS</h1>
   <p>Un gestore file nativo con quattro pannelli indipendenti, schede e strumenti per lavorare con le immagini.</p>
-  <p><strong>Versione 0.3.1</strong> · Swift / AppKit · macOS 13+ · Build verificata su Apple Silicon</p>
+  <p><strong>Versione 0.3.2</strong> · Swift / AppKit · macOS 13+ · Build verificata su Apple Silicon</p>
 </div>
 
 QuadPane permette di tenere più cartelle affiancate, copiare e spostare file fra pannelli, consultare immagini e documenti e ritrovare le proprie cartelle di lavoro agli avvii successivi.
 
 Il progetto si ispira alla vista multipannello di Q-Dir. È un'applicazione indipendente, scritta per macOS, e non incorpora il programma Windows né richiede il suo installer.
 
+## Novità 0.3.2
+
+- Il campo del percorso non viene più cancellato dall'aggiornamento automatico mentre scrivi.
+- La finestra si riapre nella posizione in cui l'avevi lasciata.
+- Nuovo menu **Pannelli** con `⌘1` … `⌘4`: passi da un pannello all'altro anche nei layout a uno o due pannelli.
+- Il selettore di destinazione mostra il nome della cartella, segna i pannelli nascosti e non permette di scegliere il pannello attivo.
+- Le chiavette e i dischi FAT32 o exFAT sono supportati come nel Finder: copia, spostamento e rinomina controllano che il nome sia libero e non sovrascrivono mai.
+- Messaggi al singolare quando c'è un solo elemento («Spostare 1 elemento?»).
+- La cache di compilazione si rigenera da sola se la cartella del progetto viene rinominata o spostata.
+
 ## Funzioni
 
 | Area | Cosa puoi fare |
 | --- | --- |
-| Pannelli | Scegliere layout da uno, due o quattro riquadri e ingrandire temporaneamente quello attivo. |
+| Pannelli | Scegliere layout da uno, due o quattro riquadri, ingrandire temporaneamente quello attivo e passare da un pannello all'altro con `⌘1` … `⌘4`. |
 | Schede | Tenere più cartelle aperte nello stesso pannello, ciascuna con cronologia, filtro, selezione, posizione e vista proprie. |
 | Preferiti | Aggiungere e aprire rapidamente le cartelle frequenti da un menu condiviso fra i pannelli. |
 | File | Creare cartelle, copiare, spostare, rinominare e inviare elementi al Cestino; trascinare file fra pannelli o dal Finder. |
@@ -75,6 +85,7 @@ Puoi anche scaricare il repository e aprire direttamente [Resources/QuadPane-Gui
 
 | Tasti | Azione |
 | --- | --- |
+| `⌘1` … `⌘4` | Rendi attivo il pannello 1, 2, 3 o 4. |
 | `⌘T` | Nuova scheda nel pannello attivo. |
 | `⌘W` | Chiudi la scheda; con una sola scheda, chiudi la finestra. |
 | `⌘O` | Scegli una cartella. |
@@ -104,6 +115,7 @@ I file vengono gestiti con i permessi dell'utente corrente. macOS può richieder
 ```sh
 zsh scripts/test.sh
 zsh scripts/test-fat32.sh
+zsh scripts/test-rinomina.sh
 ```
 
 La suite esegue **64 controlli di regressione** in cartelle temporanee dedicate. Copre copie e spostamenti, conflitti, pulizia delle copie fallite, interruzione durante la copia, collegamenti simbolici, rinomine, ricerca, persistenza delle schede, monitoraggio e protezioni del ripristino. Il Cestino dei test di ripristino è simulato in una sottocartella temporanea.
@@ -135,9 +147,12 @@ Compilazione, firma ad hoc, struttura del pacchetto, risorse dell'icona e colleg
 Sources/                 Applicazione Swift / AppKit e logica dei file
 Resources/               Icona, metadati e guida locale
 Resources/Icon/          Riferimento e provenienza della grafica
-Tests/                   Controlli di regressione
+Tests/                   Controlli di regressione (Tests/fat32 per la prova su FAT32)
 scripts/build.sh         Compilazione e confezionamento dell'app
 scripts/test.sh          Compilazione ed esecuzione dei test
+scripts/test-fat32.sh    Prova su un'immagine FAT32 di prova (copia, rinomina, annullamento)
+scripts/test-rinomina.sh Verifica che la compilazione sopravviva alla rinomina della cartella
+scripts/cache-moduli.zsh Cache dei moduli Swift, rigenerata se la cartella cambia percorso
 scripts/build-icon.sh    Generazione dell'icona ICNS
 scripts/package-icon.swift  Confezionamento ICNS alternativo
 ```
