@@ -16,10 +16,33 @@ enum FileOperations {
         return url
     }
 
+    /// Vero se il volume che contiene la cartella supporta la rinomina esclusiva (`RENAME_EXCL`).
+    /// Se la chiave non è leggibile il supporto è considerato assente.
+    static func volumeSupportsExclusiveRenaming(at directory: URL) -> Bool {
+        // L'URL risolto è sempre nuovo: non può portarsi dietro valori di risorsa in cache
+        let url = directory.resolvingSymlinksInPath()
+        return (try? url.resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]))?.volumeSupportsExclusiveRenaming ?? false
+    }
+
+    /// Rifiuta subito l'operazione se il volume della cartella non permette la rinomina esclusiva,
+    /// invece di scoprirlo alla fine di una copia. `verb` e `outcome` completano il messaggio.
+    private static func requireExclusiveRenaming(in directory: URL, verb: String, outcome: String, check: (URL) -> Bool) throws {
+        var info = stat()
+        // stat segue i collegamenti simbolici: una cartella inesistente dà l'errore vero, non quello del volume
+        guard stat(directory.path, &info) == 0 else { throw posixError(errno, path: directory.path) }
+        guard check(directory) else {
+            let volume = (try? directory.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeNameKey]))?.volumeName
+            let label = volume.map { " «\($0)»" } ?? ""
+            throw NSError(domain: "QuadPane", code: 8, userInfo: [NSLocalizedDescriptionKey: "Il volume di destinazione\(label) (FAT32/exFAT o simile) non permette di \(verb) senza rischio di sovrascrittura. \(outcome)"])
+        }
+    }
+
+    /// `volumeCheck` è sostituibile nei test per simulare un volume senza rinomina esclusiva.
     @discardableResult
-    static func rename(_ source: URL, name: String) throws -> URL {
+    static func rename(_ source: URL, name: String, volumeCheck: (URL) -> Bool = FileOperations.volumeSupportsExclusiveRenaming(at:)) throws -> URL {
         let destination = try child(named: name, in: source.deletingLastPathComponent())
         if source == destination { return destination }
+        try requireExclusiveRenaming(in: source.deletingLastPathComponent(), verb: "rinominare", outcome: "Nessun elemento è stato rinominato.", check: volumeCheck)
         // APFS accepts case-only changes here and atomically refuses a different existing item.
         try renameExclusively(source, to: destination)
         return destination
@@ -32,7 +55,7 @@ enum FileOperations {
     }
 
     @discardableResult
-    static func transfer(_ source: URL, to directory: URL, move: Bool, control: TransferControl = TransferControl(), destinationName: String? = nil, recordUndo: Bool = true) throws -> Outcome {
+    static func transfer(_ source: URL, to directory: URL, move: Bool, control: TransferControl = TransferControl(), destinationName: String? = nil, recordUndo: Bool = true, volumeCheck: (URL) -> Bool = FileOperations.volumeSupportsExclusiveRenaming(at:)) throws -> Outcome {
         try control.checkCancellation()
         let fm = FileManager.default
         let name = destinationName ?? source.lastPathComponent
@@ -54,6 +77,9 @@ enum FileOperations {
             throw NSError(domain: "QuadPane", code: 3, userInfo: [NSLocalizedDescriptionKey: "Esiste già un elemento chiamato \(source.lastPathComponent). Nessun file è stato sostituito."])
         }
         guard errno == ENOENT else { throw posixError(errno, path: destination.path) }
+        // Prima di qualsiasi copia o rinomina: sia lo spostamento nello stesso volume sia la pubblicazione
+        // di una copia usano la rinomina esclusiva nella cartella di destinazione.
+        try requireExclusiveRenaming(in: directory, verb: "trasferire", outcome: move ? "Nessun file è stato spostato." : "Nessun file è stato copiato.", check: volumeCheck)
         if move {
             // Same-volume moves are a single exclusive rename, with no partially moved directory.
             if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
