@@ -205,6 +205,8 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
     }
 
     @objc func activate() { owner?.active = index; owner?.updateActive() }
+    /// Porta il focus sulla lista del pannello: miniature o tabella, secondo la vista della scheda.
+    func focusList() { view.window?.makeFirstResponder(thumbnails ? collection : table) }
     func captureTabState() {
         guard displayedTabID == currentTab.id else { return }
         currentTab.filter = search.stringValue; currentTab.selectedPaths = selected.map(\.path)
@@ -690,6 +692,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let control = button(title, self, action); mutationControls.append(control); toolbar.addArrangedSubview(control)
         }
         destination.addItems(withTitles: ["Pannello 1", "Pannello 2", "Pannello 3", "Pannello 4"]); destination.selectItem(at: 1)
+        // Serve per poter disabilitare la voce del pannello attivo: con l'abilitazione automatica verrebbe riabilitata
+        destination.autoenablesItems = false
         toolbar.addArrangedSubview(destination)
         let hidden = NSButton(checkboxWithTitle: "File nascosti", target: self, action: #selector(toggleHidden))
         toolbar.addArrangedSubview(hidden)
@@ -769,8 +773,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func changeLayout() {
         workspaceGrid.mode = [1, 2, 4][max(0, layoutSelector.selectedSegment)]; workspaceGrid.focused = false
         UserDefaults.standard.set(workspaceGrid.mode, forKey: "workspaceLayout")
+        updateActive()
     }
-    @objc func toggleFocus() { workspaceGrid.focused.toggle() }
+    @objc func toggleFocus() { workspaceGrid.focused.toggle(); updateActive() }
+    /// Rende attivo il pannello scelto dal menu Pannelli (Cmd-1 … Cmd-4).
+    @objc func selectPane(_ sender: NSMenuItem) { activatePane(sender.tag) }
+    func activatePane(_ index: Int) {
+        guard panes.indices.contains(index) else { return }
+        active = index; updateActive()
+        // Con layout a 1 o 2 pannelli, o con un pannello ingrandito, la vista da mostrare cambia:
+        // il layout va applicato prima del focus, altrimenti la lista è ancora nascosta e rifiuta il focus.
+        workspaceGrid.layoutSubtreeIfNeeded()
+        panes[index].focusList()
+    }
     @objc func searchActive() { panes[active].advancedSearch() }
     @objc func openCurrentImages() { openFolderImages(panes[active].directory) }
     @objc func newActiveTab() { panes[active].newTab() }
@@ -813,6 +828,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for (title, action, key) in [("Apri cartella…", #selector(chooseActive), "o"), ("Nuova cartella…", #selector(newFolder), "n"), ("Nuova scheda", #selector(newActiveTab), "t"), ("Chiudi scheda", #selector(closeActiveTab), "w"), ("Anteprima rapida (Spazio)", #selector(previewActive), ""), ("Immagini della cartella in Pixea", #selector(openCurrentImages), ""), ("Cerca nelle sottocartelle…", #selector(searchActive), "f"), ("Aggiorna pannelli", #selector(reloadAll), "r")] {
             let item = file.submenu!.addItem(withTitle: title, action: action, keyEquivalent: key); item.target = self
         }
+        let panesMenu = NSMenuItem(); panesMenu.submenu = NSMenu(title: "Pannelli"); menu.addItem(panesMenu)
+        for number in 1...4 {
+            let item = panesMenu.submenu!.addItem(withTitle: "Pannello \(number)", action: #selector(selectPane(_:)), keyEquivalent: "\(number)")
+            item.target = self; item.tag = number - 1
+        }
         let help = NSMenuItem(); help.submenu = NSMenu(title: "Aiuto"); menu.addItem(help)
         let guide = help.submenu!.addItem(withTitle: "Guida di QuadPane", action: #selector(showHelp), keyEquivalent: "?"); guide.target = self
         NSApp.helpMenu = help.submenu
@@ -826,8 +846,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         UserDefaults.standard.set(panes.map { $0.directory.path }, forKey: "panePaths")
         if let data = try? JSONEncoder().encode(panes.map { PaneSession(tabs: $0.tabs, selectedIndex: $0.tabIndex) }) { UserDefaults.standard.set(data, forKey: "paneSessions.v1") }
     }
+    /// Aggiorna le voci del selettore di destinazione: nome della cartella, suffisso per i pannelli
+    /// non visibili nel layout corrente, voce del pannello attivo disabilitata. Se la destinazione
+    /// selezionata coincide con il pannello attivo, passa al primo pannello diverso, preferendo uno visibile.
+    func updateDestinationMenu() {
+        guard panes.count == destination.numberOfItems else { return }
+        let visibleNow = workspaceGrid.visibleIndices
+        for (i, pane) in panes.enumerated() {
+            var name = pane.directory.lastPathComponent.isEmpty ? "/" : pane.directory.lastPathComponent
+            if name.count > 18 { name = String(name.prefix(17)) + "…" }
+            destination.item(at: i)?.title = "Pannello \(i + 1) · \(name)" + (visibleNow.contains(i) ? "" : " (nascosto)")
+            destination.item(at: i)?.isEnabled = i != active
+        }
+        if destination.indexOfSelectedItem == active || destination.indexOfSelectedItem < 0 {
+            let others = panes.indices.filter { $0 != active }
+            if let next = others.first(where: { visibleNow.contains($0) }) ?? others.first { destination.selectItem(at: next) }
+        }
+        // Riseleziona la voce corrente per far aggiornare il titolo mostrato nel pulsante
+        if destination.indexOfSelectedItem >= 0 { destination.selectItem(at: destination.indexOfSelectedItem) }
+    }
     func updateActive() {
         workspaceGrid.activeIndex = active
+        updateDestinationMenu()
         for pane in panes {
             pane.heading.stringValue = "\(pane.index == active ? "● " : "")PANNELLO \(pane.index + 1) · \(pane.directory.lastPathComponent)"
             pane.heading.textColor = pane.index == active ? ThemeColors.activeHeading : ThemeColors.secondaryText
@@ -918,6 +958,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(newFolder) { return !busy }
+        if menuItem.action == #selector(selectPane(_:)) { menuItem.state = menuItem.tag == active ? .on : .off; return true }
         if menuItem.action == #selector(undoFileOperation) {
             if let text = window?.firstResponder as? NSTextView { menuItem.title = "Annulla modifica testo"; return text.undoManager?.canUndo == true }
             menuItem.title = undoJournal.last.map { "Annulla \($0.label.lowercased())" } ?? "Annulla operazione sui file"
@@ -959,7 +1000,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !busy else { return }
         let urls = panes[active].selected
         guard !urls.isEmpty else { operationStatus.stringValue = "Seleziona uno o più elementi nel pannello attivo."; return }
-        let target = panes[destination.indexOfSelectedItem].directory
+        let destinationIndex = destination.indexOfSelectedItem
+        guard panes.indices.contains(destinationIndex), destinationIndex != active else {
+            operationStatus.stringValue = "La destinazione coincide con il pannello attivo: scegli un altro pannello."; return
+        }
+        let target = panes[destinationIndex].directory
         let alert = NSAlert(); alert.messageText = "\(move ? "Spostare" : "Copiare") \(urls.count) elementi?"
         alert.informativeText = "Da: \(panes[active].directory.path)\nA: \(target.path)\nI file esistenti non vengono sostituiti."
         alert.addButton(withTitle: move ? "Sposta" : "Copia"); alert.addButton(withTitle: "Annulla")
