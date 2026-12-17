@@ -680,6 +680,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.backgroundColor = ThemeColors.chrome; window.titlebarAppearsTransparent = true
         window.title = "QuadPane — cartelle e immagini, una finestra"; window.contentMinSize = NSSize(width: 940, height: 650)
         window.setFrameAutosaveName("QuadPaneWindow")
+        // Vero solo se esiste una posizione salvata: in quel caso non va centrata
+        let hasSavedFrame = window.setFrameUsingName("QuadPaneWindow")
         let root = ChromeView()
         let toolbar = NSStackView(); toolbar.spacing = 8; toolbar.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
         let brand = NSTextField(labelWithString: "QUADPANE"); brand.font = .systemFont(ofSize: 14, weight: .bold)
@@ -738,7 +740,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             footer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             footer.heightAnchor.constraint(equalToConstant: 34)
         ])
-        window.center(); window.makeKeyAndOrderFront(nil)
+        if !hasSavedFrame { window.center() }
+        window.makeKeyAndOrderFront(nil)
         root.layoutSubtreeIfNeeded()
         updateActive(); NSApp.activate(ignoringOtherApps: true)
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
