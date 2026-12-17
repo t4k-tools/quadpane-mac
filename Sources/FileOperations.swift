@@ -24,17 +24,43 @@ enum FileOperations {
         return (try? url.resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]))?.volumeSupportsExclusiveRenaming ?? false
     }
 
-    /// Rifiuta subito l'operazione se il volume della cartella non permette la rinomina esclusiva,
-    /// invece di scoprirlo alla fine di una copia. `verb` e `outcome` completano il messaggio.
-    static func requireExclusiveRenaming(in directory: URL, verb: String, outcome: String, check: (URL) -> Bool) throws {
-        var info = stat()
-        // stat segue i collegamenti simbolici: una cartella inesistente dà l'errore vero, non quello del volume
-        guard stat(directory.path, &info) == 0 else { throw posixError(errno, path: directory.path) }
-        guard check(directory) else {
-            let volume = (try? directory.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeNameKey]))?.volumeName
-            let label = volume.map { " «\($0)»" } ?? ""
-            throw NSError(domain: "QuadPane", code: 8, userInfo: [NSLocalizedDescriptionKey: "Il volume di destinazione\(label) (FAT32/exFAT o simile) non permette di \(verb) senza rischio di sovrascrittura. \(outcome)"])
+    /// Rinomina esclusiva di sistema: restituisce 0 oppure il codice errno. Sostituibile nei test per simulare ENOTSUP.
+    static var exclusiveRename: (String, String) -> Int32 = { source, destination in
+        renamex_np(source, destination, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+    }
+
+    private static func conflictError(_ destination: URL) -> NSError {
+        NSError(domain: "QuadPane", code: 3, userInfo: [NSLocalizedDescriptionKey: "Esiste già un elemento chiamato \(destination.lastPathComponent). Nessun file è stato sostituito."])
+    }
+
+    /// Unico punto in cui un elemento completo prende il nome definitivo: pubblicazione di una copia,
+    /// spostamento nello stesso volume, rinomina e ripristino.
+    /// Dove il volume lo supporta usa la rinomina esclusiva, atomica. Su FAT32/exFAT e simili (o se il
+    /// sistema risponde ENOTSUP) fa come il Finder: controlla che il nome sia libero, poi rinomina.
+    /// In questo secondo caso resta una finestra minima fra il controllo e la rinomina in cui un altro
+    /// programma potrebbe creare lo stesso nome; non esiste una rinomina esclusiva su quei volumi.
+    /// Qualsiasi altro errore, compreso EXDEV, viene propagato com'è.
+    static func publish(_ source: URL, to destination: URL, volumeCheck: (URL) -> Bool = FileOperations.volumeSupportsExclusiveRenaming(at:)) throws {
+        if volumeCheck(destination.deletingLastPathComponent()) {
+            let code = exclusiveRename(source.path, destination.path)
+            if code == 0 { return }
+            if code == EEXIST { throw conflictError(destination) }
+            guard code == ENOTSUP else { throw posixError(code, path: destination.path) }
         }
+        var existing = stat()
+        if lstat(destination.path, &existing) == 0 {
+            // Unica eccezione: lo stesso elemento con un nome che cambia solo per maiuscole e minuscole
+            var original = stat()
+            guard lstat(source.path, &original) == 0 else { throw posixError(errno, path: source.path) }
+            let sameItem = original.st_dev == existing.st_dev && original.st_ino == existing.st_ino
+            let sameFolder = source.deletingLastPathComponent().resolvingSymlinksInPath() == destination.deletingLastPathComponent().resolvingSymlinksInPath()
+            let onlyCase = source.lastPathComponent != destination.lastPathComponent &&
+                source.lastPathComponent.caseInsensitiveCompare(destination.lastPathComponent) == .orderedSame
+            guard sameItem && sameFolder && onlyCase else { throw conflictError(destination) }
+        } else if errno != ENOENT {
+            throw posixError(errno, path: destination.path)
+        }
+        guard Darwin.rename(source.path, destination.path) == 0 else { throw posixError(errno, path: destination.path) }
     }
 
     /// `volumeCheck` è sostituibile nei test per simulare un volume senza rinomina esclusiva.
@@ -42,16 +68,8 @@ enum FileOperations {
     static func rename(_ source: URL, name: String, volumeCheck: (URL) -> Bool = FileOperations.volumeSupportsExclusiveRenaming(at:)) throws -> URL {
         let destination = try child(named: name, in: source.deletingLastPathComponent())
         if source == destination { return destination }
-        try requireExclusiveRenaming(in: source.deletingLastPathComponent(), verb: "rinominare", outcome: "Nessun elemento è stato rinominato.", check: volumeCheck)
-        // APFS accepts case-only changes here and atomically refuses a different existing item.
-        try renameExclusively(source, to: destination)
+        try publish(source, to: destination, volumeCheck: volumeCheck)
         return destination
-    }
-
-    static func renameExclusively(_ source: URL, to destination: URL) throws {
-        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-            throw posixError(errno, path: destination.path)
-        }
     }
 
     @discardableResult
@@ -77,18 +95,16 @@ enum FileOperations {
             throw NSError(domain: "QuadPane", code: 3, userInfo: [NSLocalizedDescriptionKey: "Esiste già un elemento chiamato \(source.lastPathComponent). Nessun file è stato sostituito."])
         }
         guard errno == ENOENT else { throw posixError(errno, path: destination.path) }
-        // Prima di qualsiasi copia o rinomina: sia lo spostamento nello stesso volume sia la pubblicazione
-        // di una copia usano la rinomina esclusiva nella cartella di destinazione.
-        try requireExclusiveRenaming(in: directory, verb: "trasferire", outcome: move ? "Nessun file è stato spostato." : "Nessun file è stato copiato.", check: volumeCheck)
         if move {
-            // Same-volume moves are a single exclusive rename, with no partially moved directory.
-            if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
+            // Lo spostamento nello stesso volume è una sola rinomina, senza cartelle spostate a metà.
+            do {
+                try publish(source, to: destination, volumeCheck: volumeCheck)
                 return Outcome(undo: recordUndo ? try? UndoStep(source: destination, destination: source) : nil)
+            } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(EXDEV) {
+                // Volume diverso: si copia per intero e poi si rimuove l'origine
             }
-            let code = errno
-            guard code == EXDEV else { throw posixError(code, path: destination.path) }
         }
-        var outcome = try stagedCopy(source, to: destination, control: control)
+        var outcome = try stagedCopy(source, to: destination, control: control, volumeCheck: volumeCheck)
         if move {
             // The complete destination is already published; finish this commit before honoring cancellation.
             do { try fm.removeItem(at: source) }
@@ -99,7 +115,7 @@ enum FileOperations {
     }
 
     /// Publish only a complete copy. The staging directory belongs exclusively to this operation.
-    private static func stagedCopy(_ source: URL, to destination: URL, control: TransferControl) throws -> Outcome {
+    private static func stagedCopy(_ source: URL, to destination: URL, control: TransferControl, volumeCheck: (URL) -> Bool) throws -> Outcome {
         let fm = FileManager.default
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".quadpane-\(UUID().uuidString)")
         guard mkdir(staging.path, 0o700) == 0 else { throw posixError(errno, path: staging.path) }
@@ -107,10 +123,8 @@ enum FileOperations {
         do {
             try cancellableCopy(source, to: payload, control: control)
             try control.checkCancellation()
-            // renamex_np with RENAME_EXCL also protects a destination created during the copy.
-            guard renamex_np(payload.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-                throw posixError(errno, path: destination.path)
-            }
+            // Con la rinomina esclusiva anche una destinazione creata durante la copia resta protetta
+            try publish(payload, to: destination, volumeCheck: volumeCheck)
         } catch {
             do { try fm.removeItem(at: staging) }
             catch let cleanupError {

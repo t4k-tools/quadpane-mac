@@ -235,8 +235,8 @@ let exclusiveFolder = try FileOperations.createFolder(named: "nuova-esclusiva", 
 assert(fm.fileExists(atPath: exclusiveFolder.path))
 print("PASS: creazione cartella esclusiva")
 expectFailure("cartella esistente non viene registrata come nuova") { _ = try FileOperations.createFolder(named: "nuova-esclusiva", in: source) }
-// QP-01: volume senza rinomina esclusiva (FAT32/exFAT). Il controllo preventivo rifiuta subito,
-// senza creare nulla nella destinazione, nemmeno la cartella temporanea della copia.
+// Volumi senza rinomina esclusiva (FAT32/exFAT): si ripiega come il Finder, senza mai sovrascrivere.
+// `volumeCheck` simula il volume; `exclusiveRename` simula la risposta ENOTSUP del sistema.
 let senzaSupporto: (URL) -> Bool = { _ in false }
 let conSupporto: (URL) -> Bool = { _ in true }
 let volumeOrigine = root.appendingPathComponent("volume-origine")
@@ -249,48 +249,97 @@ let cartellaVolume = volumeOrigine.appendingPathComponent("cartella-grande")
 try fm.createDirectory(at: cartellaVolume, withIntermediateDirectories: true)
 try Data("interno".utf8).write(to: cartellaVolume.appendingPathComponent("interno.txt"))
 
-func expectVolumeRefusal(_ message: String, expected: String, _ operation: () throws -> Void) {
+func expectConflict(_ message: String, _ operation: () throws -> Void) {
     do { try operation(); fatalError("FAIL: \(message)") }
     catch let error as NSError {
-        guard error.domain == "QuadPane", error.code == 8, error.localizedDescription.contains(expected) else {
+        guard error.domain == "QuadPane", error.code == 3, error.localizedDescription.contains("Nessun file è stato sostituito.") else {
             fatalError("FAIL: \(message): errore inatteso \(error)")
         }
         print("PASS: \(message)")
     }
 }
-expectVolumeRefusal("volume senza supporto: copia di un file rifiutata", expected: "Nessun file è stato copiato.") {
-    try FileOperations.transfer(fileVolume, to: volumeDestinazione, move: false, volumeCheck: senzaSupporto)
-}
-expectVolumeRefusal("volume senza supporto: copia di una cartella rifiutata", expected: "Nessun file è stato copiato.") {
-    try FileOperations.transfer(cartellaVolume, to: volumeDestinazione, move: false, volumeCheck: senzaSupporto)
-}
-expectVolumeRefusal("volume senza supporto: spostamento rifiutato", expected: "Nessun file è stato spostato.") {
-    try FileOperations.transfer(fileVolume, to: volumeDestinazione, move: true, volumeCheck: senzaSupporto)
-}
-// Nessun elemento, nemmeno nascosto (.quadpane-*), e origini intatte
-let rimasti = try fm.contentsOfDirectory(atPath: volumeDestinazione.path)
-assert(rimasti.isEmpty, "rimasti nella destinazione: \(rimasti)")
-assert(fm.fileExists(atPath: fileVolume.path) && fm.fileExists(atPath: cartellaVolume.appendingPathComponent("interno.txt").path))
-print("PASS: volume senza supporto: destinazione vuota e origini intatte")
-expectVolumeRefusal("volume senza supporto: rinomina rifiutata", expected: "Nessun elemento è stato rinominato.") {
-    try FileOperations.rename(fileVolume, name: "rinominato.txt", volumeCheck: senzaSupporto)
-}
-assert(fm.fileExists(atPath: fileVolume.path) && !fm.fileExists(atPath: volumeOrigine.appendingPathComponent("rinominato.txt").path))
-print("PASS: volume senza supporto: nome originale conservato")
-expectFailure("destinazione inesistente: errore del percorso, non del volume") {
-    do { try FileOperations.transfer(fileVolume, to: root.appendingPathComponent("non-esiste"), move: false, volumeCheck: senzaSupporto) }
-    catch let error as NSError { assert(error.domain == NSPOSIXErrorDomain); throw error }
+func contenuto(_ url: URL) -> Data? { try? Data(contentsOf: url) }
+func leftovers(in directory: URL) throws -> [String] {
+    try fm.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".quadpane-") }
 }
 
-// Volume con supporto: tutto funziona come prima
-try FileOperations.transfer(fileVolume, to: volumeDestinazione, move: false, volumeCheck: conSupporto)
-try FileOperations.transfer(cartellaVolume, to: volumeDestinazione, move: true, volumeCheck: conSupporto)
-assert(fm.fileExists(atPath: volumeDestinazione.appendingPathComponent("dato.txt").path))
+// Copia, spostamento e rinomina riescono anche senza rinomina esclusiva
+try FileOperations.transfer(fileVolume, to: volumeDestinazione, move: false, volumeCheck: senzaSupporto)
+try FileOperations.transfer(cartellaVolume, to: volumeDestinazione, move: false, volumeCheck: senzaSupporto)
+assert(contenuto(volumeDestinazione.appendingPathComponent("dato.txt")) == Data("dato".utf8))
 assert(fm.fileExists(atPath: volumeDestinazione.appendingPathComponent("cartella-grande/interno.txt").path))
-assert(fm.fileExists(atPath: fileVolume.path) && !fm.fileExists(atPath: cartellaVolume.path))
-let rinominato = try FileOperations.rename(fileVolume, name: "rinominato.txt", volumeCheck: conSupporto)
+assert(fm.fileExists(atPath: fileVolume.path))
+let temporanei = try leftovers(in: volumeDestinazione)
+assert(temporanei.isEmpty, "rimasti: \(temporanei)")
+print("PASS: volume senza supporto: copia di file e cartella, senza residui")
+let daSpostare = volumeOrigine.appendingPathComponent("da-spostare.txt")
+try Data("spostato".utf8).write(to: daSpostare)
+try FileOperations.transfer(daSpostare, to: volumeDestinazione, move: true, volumeCheck: senzaSupporto)
+assert(!fm.fileExists(atPath: daSpostare.path) && fm.fileExists(atPath: volumeDestinazione.appendingPathComponent("da-spostare.txt").path))
+print("PASS: volume senza supporto: spostamento")
+let rinominato = try FileOperations.rename(fileVolume, name: "rinominato.txt", volumeCheck: senzaSupporto)
 assert(fm.fileExists(atPath: rinominato.path) && !fm.fileExists(atPath: fileVolume.path))
-print("PASS: volume con supporto: copia, spostamento e rinomina come prima")
+print("PASS: volume senza supporto: rinomina")
+
+// Conflitto: nessuna sovrascrittura, nessuna modifica, messaggio in italiano
+let primo = volumeOrigine.appendingPathComponent("primo.txt")
+let secondo = volumeOrigine.appendingPathComponent("secondo.txt")
+try Data("primo".utf8).write(to: primo)
+try Data("secondo".utf8).write(to: secondo)
+expectConflict("volume senza supporto: rinomina su un nome esistente rifiutata") {
+    try FileOperations.rename(primo, name: "secondo.txt", volumeCheck: senzaSupporto)
+}
+assert(contenuto(primo) == Data("primo".utf8) && contenuto(secondo) == Data("secondo".utf8))
+print("PASS: volume senza supporto: i due file sono rimasti intatti")
+let omonimo = volumeDestinazione.appendingPathComponent("dato.txt")
+try Data("diverso".utf8).write(to: volumeOrigine.appendingPathComponent("dato.txt"))
+expectConflict("volume senza supporto: copia su un nome esistente rifiutata") {
+    try FileOperations.transfer(volumeOrigine.appendingPathComponent("dato.txt"), to: volumeDestinazione, move: false, volumeCheck: senzaSupporto)
+}
+assert(contenuto(omonimo) == Data("dato".utf8))
+let temporaneiDopoConflitto = try leftovers(in: volumeDestinazione)
+assert(temporaneiDopoConflitto.isEmpty)
+print("PASS: volume senza supporto: la destinazione non è stata sovrascritta")
+
+// Rinomina che cambia solo maiuscole e minuscole: lo stesso elemento non è un conflitto
+let maiuscole = volumeOrigine.appendingPathComponent("Maiuscole.txt")
+try Data("m".utf8).write(to: maiuscole)
+_ = try FileOperations.rename(maiuscole, name: "maiuscole.txt", volumeCheck: senzaSupporto)
+let nomiOrigine = try fm.contentsOfDirectory(atPath: volumeOrigine.path)
+assert(nomiOrigine.contains("maiuscole.txt") && !nomiOrigine.contains("Maiuscole.txt"), "nomi: \(nomiOrigine)")
+print("PASS: volume senza supporto: rinomina solo maiuscole e minuscole")
+
+// ENOTSUP restituito dal sistema: ripiego, mai mostrato all'utente
+let rinomina = FileOperations.exclusiveRename
+FileOperations.exclusiveRename = { _, _ in ENOTSUP }
+let conEnotsup = volumeOrigine.appendingPathComponent("enotsup.txt")
+try Data("e".utf8).write(to: conEnotsup)
+try FileOperations.transfer(conEnotsup, to: volumeDestinazione, move: false, volumeCheck: conSupporto)
+let enotsupRinominato = try FileOperations.rename(conEnotsup, name: "enotsup-nuovo.txt", volumeCheck: conSupporto)
+assert(fm.fileExists(atPath: volumeDestinazione.appendingPathComponent("enotsup.txt").path) && fm.fileExists(atPath: enotsupRinominato.path))
+print("PASS: ENOTSUP dal sistema: ripiego riuscito per copia e rinomina")
+expectConflict("ENOTSUP dal sistema: conflitto rifiutato senza sovrascrivere") {
+    try FileOperations.rename(enotsupRinominato, name: "secondo.txt", volumeCheck: conSupporto)
+}
+// Altri errori: propagati così come sono, senza creare nulla
+FileOperations.exclusiveRename = { _, _ in EACCES }
+let nonPubblicato = volumeOrigine.appendingPathComponent("non-pubblicato.txt")
+try Data("x".utf8).write(to: nonPubblicato)
+expectFailure("errore diverso da ENOTSUP: propagato") { try FileOperations.rename(nonPubblicato, name: "altro.txt", volumeCheck: conSupporto) }
+assert(fm.fileExists(atPath: nonPubblicato.path) && !fm.fileExists(atPath: volumeOrigine.appendingPathComponent("altro.txt").path))
+print("PASS: errore diverso da ENOTSUP: nessun ripiego e nulla creato")
+// EEXIST dalla rinomina esclusiva: messaggio di conflitto in italiano
+FileOperations.exclusiveRename = { _, _ in EEXIST }
+expectConflict("EEXIST dal sistema: messaggio di conflitto in italiano") {
+    try FileOperations.rename(nonPubblicato, name: "altro.txt", volumeCheck: conSupporto)
+}
+FileOperations.exclusiveRename = rinomina
+
+// Con supporto: comportamento di prima (rinomina esclusiva)
+try FileOperations.transfer(fileVolume.deletingLastPathComponent().appendingPathComponent("rinominato.txt"), to: volumeDestinazione, move: false, volumeCheck: conSupporto)
+let rinominatoDue = try FileOperations.rename(volumeOrigine.appendingPathComponent("rinominato.txt"), name: "con-supporto.txt", volumeCheck: conSupporto)
+assert(fm.fileExists(atPath: rinominatoDue.path))
+print("PASS: volume con supporto: copia e rinomina come prima")
 
 // Controllo reale sul volume della cartella temporanea e caso illeggibile
 assert(FileOperations.volumeSupportsExclusiveRenaming(at: root))
@@ -298,17 +347,17 @@ print("PASS: il volume della cartella temporanea supporta la rinomina esclusiva"
 assert(!FileOperations.volumeSupportsExclusiveRenaming(at: root.appendingPathComponent("non-esiste")))
 print("PASS: chiave non leggibile: supporto considerato assente")
 
-// Ripristino di una rinomina nella stessa cartella: stesso controllo preventivo
+// Ripristino di una rinomina nella stessa cartella, con e senza supporto
 let ripristinoNuovo = volumeOrigine.appendingPathComponent("dopo-la-rinomina.txt")
 let ripristinoVecchio = volumeOrigine.appendingPathComponent("prima-della-rinomina.txt")
 try Data("ripristino".utf8).write(to: ripristinoNuovo)
 let ripristino = try UndoStep(source: ripristinoNuovo, destination: ripristinoVecchio)
-expectVolumeRefusal("volume senza supporto: ripristino rifiutato", expected: "Nessun elemento è stato ripristinato.") {
-    _ = try ripristino.perform(control: TransferControl(), volumeCheck: senzaSupporto)
-}
-assert(fm.fileExists(atPath: ripristinoNuovo.path) && !fm.fileExists(atPath: ripristinoVecchio.path))
-print("PASS: volume senza supporto: elemento lasciato dov'era")
-_ = try ripristino.perform(control: TransferControl(), volumeCheck: conSupporto)
+_ = try ripristino.perform(control: TransferControl(), volumeCheck: senzaSupporto)
 assert(fm.fileExists(atPath: ripristinoVecchio.path) && !fm.fileExists(atPath: ripristinoNuovo.path))
-print("PASS: volume con supporto: ripristino come prima")
+print("PASS: volume senza supporto: ripristino di una rinomina")
+try Data("occupato".utf8).write(to: ripristinoNuovo)
+let ripristinoOccupato = try UndoStep(source: ripristinoVecchio, destination: ripristinoNuovo)
+do { _ = try ripristinoOccupato.perform(control: TransferControl(), volumeCheck: senzaSupporto); fatalError("FAIL: ripristino su nome occupato") }
+catch let error as NSError { assert(error.code == 3); print("PASS: volume senza supporto: ripristino su nome occupato rifiutato") }
+assert(contenuto(ripristinoNuovo) == Data("occupato".utf8))
 print("TUTTI I TEST SUPERATI")
