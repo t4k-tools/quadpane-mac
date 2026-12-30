@@ -124,6 +124,12 @@ let selectionAfterFilter = DirectoryContents.selectionIndexes(in: filtered, sele
 assert(selectionAfterFilter == IndexSet(integer: 0) && filtered[selectionAfterFilter.first!].url == selectedURL)
 let withoutSelected = DirectoryContents.filtered(sample, query: "alfa", sortKey: "name", ascending: true)
 assert(DirectoryContents.selectionIndexes(in: withoutSelected, selected: [selectedURL]).isEmpty)
+let kindSample = [Entry(url: source.appendingPathComponent("b.txt"), directory: false, size: 1, modified: nil, kind: "Testo"), Entry(url: source.appendingPathComponent("a.pdf"), directory: false, size: 1, modified: nil, kind: "PDF"), Entry(url: source.appendingPathComponent("a.txt"), directory: false, size: 1, modified: nil, kind: "Testo"), Entry(url: source.appendingPathComponent("cartella"), directory: true, size: 0, modified: nil, kind: "Cartella")]
+let byKind = DirectoryContents.filtered(kindSample, query: "", sortKey: "kind", ascending: true).map { $0.url.lastPathComponent }
+assert(byKind == ["cartella", "a.pdf", "a.txt", "b.txt"])
+let byKindDesc = DirectoryContents.filtered(kindSample, query: "", sortKey: "kind", ascending: false).map { $0.url.lastPathComponent }
+assert(byKindDesc == ["cartella", "b.txt", "a.txt", "a.pdf"])
+print("PASS: ordinamento per tipo")
 print("PASS: ordinamento e filtro preservano l'identità selezionata senza selezionare altri file")
 let racing = source.appendingPathComponent("conflitto-durante-copia.bin")
 try Data(repeating: 7, count: 1024 * 1024).write(to: racing)

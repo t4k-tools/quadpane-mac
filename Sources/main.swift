@@ -154,7 +154,7 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
         table.headerView = NSTableHeaderView(); table.rowHeight = 27; table.usesAlternatingRowBackgroundColors = true
         table.backgroundColor = ThemeColors.fileList
         table.allowsMultipleSelection = true; table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        for (id, title, width) in [("name", "Nome", 240.0), ("size", "Dimensione", 85.0), ("date", "Modificato", 130.0), ("parent", "Cartella", 220.0)] {
+        for (id, title, width) in [("name", "Nome", 240.0), ("kind", "Tipo", 120.0), ("size", "Dimensione", 85.0), ("date", "Modificato", 130.0), ("parent", "Cartella", 220.0)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id)); column.title = title; column.width = width
             column.minWidth = id == "name" ? 140 : 75
             column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true)
@@ -461,6 +461,8 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
             icon.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview(icon)
             NSLayoutConstraint.activate([icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4), icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor), icon.widthAnchor.constraint(equalToConstant: 18), icon.heightAnchor.constraint(equalToConstant: 18)])
             leading = 28
+        } else if tableColumn?.identifier.rawValue == "kind" {
+            label.stringValue = entry.kind.isEmpty ? "—" : entry.kind; cell.secondary = true
         } else if tableColumn?.identifier.rawValue == "size" {
             label.stringValue = entry.directory ? "—" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
             cell.secondary = true
