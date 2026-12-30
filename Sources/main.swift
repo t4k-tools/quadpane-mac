@@ -364,9 +364,10 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
         if panel.runModal() == .OK, let url = panel.url { navigate(url) }
     }
     @objc func refresh() { reload() }
-    func reload() {
+    /// `quiet`: un errore di lettura (es. volume smontato) resta nella riga di stato, senza finestra di avviso.
+    func reload(quiet: Bool = false) {
         if let options = currentTab.searchOptions { startSearch(options) }
-        else { loadDirectory(directory, mode: .refresh) }
+        else { loadDirectory(directory, mode: .refresh, quiet: quiet) }
     }
     /// Aggiorna il campo percorso senza cancellare ciò che l'utente sta digitando:
     /// gli aggiornamenti automatici non lo toccano mai, e un aggiornamento sul posto
@@ -377,7 +378,7 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
         if mode == .refresh && path.currentEditor() != nil { return }
         path.stringValue = text
     }
-    private func loadDirectory(_ target: URL, mode: LoadMode, automatic: Bool = false) {
+    private func loadDirectory(_ target: URL, mode: LoadMode, automatic: Bool = false, quiet: Bool = false) {
         if mode != .refresh && mode != .restore { searchControl?.cancel(); searchControl = nil; currentTab.searchOptions = nil; searchNote = "" }
         let id = UUID(); loadID = id; loading = true
         showPath(directory.path, mode: mode, automatic: automatic)
@@ -414,9 +415,9 @@ final class Pane: NSViewController, NSTableViewDataSource, NSTableViewDelegate, 
                     self.owner?.updateActive(); self.owner?.savePaths()
                 case .failure(let error):
                     self.showPath(self.directory.path, mode: mode, automatic: automatic)
-                    self.status.stringValue = "Impossibile leggere \(target.path)"
+                    self.status.stringValue = "Impossibile leggere \(target.path) (cartella o volume non disponibile)"
                     self.watcher?.stop(); self.watcher = nil
-                    if !automatic { self.owner?.show(error) }
+                    if !automatic && !quiet { self.owner?.show(error) }
                 }
             }
         }
@@ -654,6 +655,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var window: NSWindow!
     var panes: [Pane] = []
     var active = 0
+    /// Destinazione scelta dall'utente e ultimo pannello attivo diverso dall'attuale: servono a
+    /// non perdere la scelta quando entrando in una cartella si attiva il pannello di destinazione.
+    private var preferredDestination = 1
+    private var previousActive = 0
+    private var trackedActive = 0
     var showHidden = false
     let destination = NSPopUpButton()
     let operationStatus = NSTextField(labelWithString: "Pronto")
@@ -704,6 +710,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         destination.addItems(withTitles: ["Pannello 1", "Pannello 2", "Pannello 3", "Pannello 4"]); destination.selectItem(at: 1)
         // Serve per poter disabilitare la voce del pannello attivo: con l'abilitazione automatica verrebbe riabilitata
         destination.autoenablesItems = false
+        destination.target = self; destination.action = #selector(destinationChosen)
         toolbar.addArrangedSubview(destination)
         let hidden = NSButton(checkboxWithTitle: "File nascosti", target: self, action: #selector(toggleHidden))
         toolbar.addArrangedSubview(hidden)
@@ -868,14 +875,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             destination.item(at: i)?.title = "Pannello \(i + 1) · \(name)" + (visibleNow.contains(i) ? "" : " (nascosto)")
             destination.item(at: i)?.isEnabled = i != active
         }
-        if destination.indexOfSelectedItem == active || destination.indexOfSelectedItem < 0 {
-            let others = panes.indices.filter { $0 != active }
-            if let next = others.first(where: { visibleNow.contains($0) }) ?? others.first { destination.selectItem(at: next) }
+        // Si torna sempre alla destinazione scelta dall'utente. Se il pannello scelto è quello attivo
+        // (ci si è appena cliccato dentro), la destinazione diventa il pannello che era attivo prima,
+        // e riprende il posto scelto appena si torna a quel pannello.
+        let others = panes.indices.filter { $0 != active }
+        var wanted = preferredDestination
+        if wanted == active || !panes.indices.contains(wanted) {
+            wanted = others.contains(previousActive) ? previousActive : (others.first(where: { visibleNow.contains($0) }) ?? others.first ?? wanted)
         }
+        if wanted != active, destination.numberOfItems > wanted { destination.selectItem(at: wanted) }
         // Riseleziona la voce corrente per far aggiornare il titolo mostrato nel pulsante
         if destination.indexOfSelectedItem >= 0 { destination.selectItem(at: destination.indexOfSelectedItem) }
     }
+    @objc func destinationChosen() { preferredDestination = destination.indexOfSelectedItem }
     func updateActive() {
+        if active != trackedActive { previousActive = trackedActive; trackedActive = active }
         workspaceGrid.activeIndex = active
         updateDestinationMenu()
         for pane in panes {
@@ -942,12 +956,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func confirmDrop(_ urls: [URL], to target: URL) {
         guard !busy else { operationStatus.stringValue = "Attendi o annulla l'operazione in corso."; return }
         let alert = NSAlert(); alert.messageText = "Trasferire \(elementi(urls.count))?"
-        alert.informativeText = "Destinazione: \(target.path)\n\nScegli Copia per conservare gli originali o Sposta per trasferirli. I file esistenti non vengono sostituiti."
+        alert.informativeText = "Destinazione: \(target.path)\n\nScegli Copia per conservare gli originali o Sposta per trasferirli. I file già presenti vengono saltati, mai sostituiti."
         alert.addButton(withTitle: "Copia"); alert.addButton(withTitle: "Sposta"); alert.addButton(withTitle: "Annulla")
         let answer = alert.runModal()
         guard answer == .alertFirstButtonReturn || answer == .alertSecondButtonReturn else { return }
         let move = answer == .alertSecondButtonReturn
-        runItems(urls, label: move ? "Spostamento" : "Copia") { url, control in try FileOperations.transfer(url, to: target, move: move, control: control) }
+        runItems(urls, label: move ? "Spostamento" : "Copia", skipConflicts: true) { url, control in try FileOperations.transfer(url, to: target, move: move, control: control) }
     }
     @objc func undoFileOperation() {
         if let text = window.firstResponder as? NSTextView { text.undoManager?.undo(); return }
@@ -985,7 +999,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
     @objc func chooseActive() { panes[active].choose() }
-    @objc func reloadAll() { panes.forEach { $0.reload() }; updateActive() }
+    /// Dopo ogni operazione i pannelli si ricaricano in silenzio: un pannello su una cartella sparita non deve interrompere il lavoro negli altri.
+    @objc func reloadAll() { panes.forEach { $0.reload(quiet: true) }; updateActive() }
     @objc func toggleHidden(_ sender: NSButton) { showHidden = sender.state == .on; reloadAll() }
     func trashItems(_ urls: [URL]) {
         runItems(urls, label: "Cestino") { url, _ in
@@ -1016,14 +1031,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let target = panes[destinationIndex].directory
         let alert = NSAlert(); alert.messageText = "\(move ? "Spostare" : "Copiare") \(elementi(urls.count))?"
-        alert.informativeText = "Da: \(panes[active].directory.path)\nA: \(target.path)\nI file esistenti non vengono sostituiti."
+        alert.informativeText = "Da: \(panes[active].directory.path)\nA: \(target.path)\nI file già presenti vengono saltati, mai sostituiti."
         alert.addButton(withTitle: move ? "Sposta" : "Copia"); alert.addButton(withTitle: "Annulla")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        runItems(urls, label: move ? "Spostamento" : "Copia") { url, control in
+        runItems(urls, label: move ? "Spostamento" : "Copia", skipConflicts: true) { url, control in
             try FileOperations.transfer(url, to: target, move: move, control: control)
         }
     }
-    func runItems(_ urls: [URL], label: String, recordUndo: Bool = true, onFinished: ((Int) -> Void)? = nil, action: @escaping (URL, TransferControl) throws -> FileOperations.Outcome) {
+    func runItems(_ urls: [URL], label: String, recordUndo: Bool = true, skipConflicts: Bool = false, onFinished: ((Int) -> Void)? = nil, action: @escaping (URL, TransferControl) throws -> FileOperations.Outcome) {
         guard !busy else { operationStatus.stringValue = "Attendi o annulla l'operazione in corso."; return }
         let control = TransferControl(); currentControl = control
         operationLabel = label; operationTotal = urls.count; operationCompleted = 0
@@ -1042,6 +1057,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             var warnings: [String] = []
             var receipts: [UndoStep] = []
             var unrecorded = false
+            var skipped: [String] = []
             for url in urls {
                 do {
                     try control.checkCancellation(); control.report(file: url.lastPathComponent, bytes: 0)
@@ -1052,8 +1068,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     DispatchQueue.main.async { self.operationCompleted = count }
                     if !warnings.isEmpty { break }
                 }
-                catch { failure = error; break }
+                catch {
+                    // Nome già presente in destinazione: l'elemento resta com'è e si prosegue con gli altri.
+                    let conflict = (error as NSError).domain == "QuadPane" && (error as NSError).code == 3
+                    if skipConflicts && conflict { skipped.append(url.lastPathComponent); continue }
+                    failure = error; break
+                }
             }
+            let skippedNames = skipped
             let count = completed; let error = failure; let messages = warnings; let steps = receipts; let barrier = unrecorded
             DispatchQueue.main.async {
                 self.progressTimer?.invalidate(); self.progressTimer = nil; self.currentControl = nil
@@ -1066,7 +1088,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.reloadAll()
                 let cancelled = (error as NSError?)?.domain == NSCocoaErrorDomain && (error as NSError?)?.code == NSUserCancelledError
                 let state = cancelled ? "annullata" : error != nil || !messages.isEmpty ? "interrotta" : "completata"
-                self.operationStatus.stringValue = "\(label) \(state): \(count)/\(urls.count) elementi completati."
+                var summary = "\(label) \(state): \(count)/\(urls.count) elementi completati."
+                if !skippedNames.isEmpty {
+                    let names = skippedNames.count <= 3 ? ": " + skippedNames.joined(separator: ", ") : ""
+                    summary += " \(skippedNames.count) già presenti in destinazione, non sostituiti\(names)."
+                }
+                self.operationStatus.stringValue = summary
                 var details = messages
                 if let error, !cancelled { details.append(error.localizedDescription) }
                 if !details.isEmpty { self.show(NSError(domain: "QuadPane", code: 9, userInfo: [NSLocalizedDescriptionKey: details.joined(separator: "\n\n")])) }
